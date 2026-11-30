@@ -9,7 +9,6 @@ Atelier wraps local AI image generation (**Ming-Image-0.2-Design** via ComfyUI) 
 </p>
 
 ---
-
 ## Requirements
 
 ### Hardware
@@ -24,7 +23,6 @@ Atelier wraps local AI image generation (**Ming-Image-0.2-Design** via ComfyUI) 
 - **Windows / macOS:** [Docker Desktop](https://www.docker.com/products/docker-desktop/) (with Docker Compose).
 
 ---
-
 ## Models & Sources
 
 Download the quantized **Ming-Image-0.2-Design** weights from **[Comfy-Org/Ming-Image](https://huggingface.co/Comfy-Org/Ming-Image)** and place them in your ComfyUI `models/` directory:
@@ -43,7 +41,6 @@ Download the quantized **Ming-Image-0.2-Design** weights from **[Comfy-Org/Ming-
   - Inference Engines: [ComfyUI](https://github.com/comfyanonymous/ComfyUI) · [llama.cpp](https://github.com/ggml-org/llama.cpp)
 
 ---
-
 ## Quick Start
 
 ### Linux (Native)
@@ -90,7 +87,6 @@ Docker runs Atelier's frontend, backend, and reverse proxy while connecting to C
 3. **Open Atelier** at `http://localhost:3000` (or `http://<your-computer-name>.local:3000` from phones/iPads on your home Wi-Fi). All artworks and the SQLite database are saved in `./storage`.
 
 ---
-
 ## License
 
 This project is licensed under the **MIT License**. See [LICENSE](LICENSE) for details. Third-party models and inference engines (Ming-Image, Qwen, ComfyUI, llama.cpp) are subject to their respective licenses.
