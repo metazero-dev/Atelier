@@ -1,0 +1,172 @@
+{
+  "1": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "ming_image_0.2_design_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    },
+    "_meta": {
+      "title": "Load Ming-Image-0.2-Design DiT"
+    }
+  },
+  "2": {
+    "class_type": "ModelAttentionBackend",
+    "inputs": {
+      "model": ["1", 0],
+      "attention": "comfy kitchen attention"
+    },
+    "_meta": {
+      "title": "Set Attention Backend"
+    }
+  },
+  "3": {
+    "class_type": "ModelSamplingFlux",
+    "inputs": {
+      "model": ["2", 0],
+      "max_shift": 1.15,
+      "base_shift": 0.5,
+      "width": 1024,
+      "height": 1024
+    },
+    "_meta": {
+      "title": "ModelSamplingFlux Shift"
+    }
+  },
+  "4": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "ming_image_0.2_ling_mini_2.0_int8_convrot.safetensors",
+      "type": "qwen_image",
+      "device": "default"
+    },
+    "_meta": {
+      "title": "Load Ling-Mini-2.0 Text Encoder"
+    }
+  },
+  "12": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "ming_image_vae_bf16.safetensors"
+    },
+    "_meta": {
+      "title": "Load Ming RGBA VAE"
+    }
+  },
+  "15": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "placeholder.png"
+    },
+    "_meta": {
+      "title": "Reference Image 1"
+    }
+  },
+  "19": {
+    "class_type": "JoinImageWithAlpha",
+    "inputs": {
+      "image": ["15", 0],
+      "alpha": ["15", 1]
+    },
+    "_meta": {
+      "title": "Preserve RGBA Alpha 1"
+    }
+  },
+  "5": {
+    "class_type": "TextEncodeMingImageEdit",
+    "inputs": {
+      "clip": ["4", 0],
+      "vae": ["12", 0],
+      "prompt": "",
+      "images.image_1": ["19", 0]
+    },
+    "_meta": {
+      "title": "Ming Image Edit Conditioning"
+    }
+  },
+  "6": {
+    "class_type": "BasicGuider",
+    "inputs": {
+      "model": ["3", 0],
+      "conditioning": ["5", 0]
+    },
+    "_meta": {
+      "title": "BasicGuider (CFG 1.0)"
+    }
+  },
+  "7": {
+    "class_type": "EmptyLatentImage",
+    "inputs": {
+      "width": 1024,
+      "height": 1024,
+      "batch_size": 1
+    },
+    "_meta": {
+      "title": "Empty Latent Image"
+    }
+  },
+  "8": {
+    "class_type": "RandomNoise",
+    "inputs": {
+      "noise_seed": 42
+    },
+    "_meta": {
+      "title": "Random Noise"
+    }
+  },
+  "9": {
+    "class_type": "SamplerLCM",
+    "inputs": {
+      "s_noise": 1.02,
+      "s_noise_end": 1.0,
+      "noise_clip_std": 0.0
+    },
+    "_meta": {
+      "title": "Sampler LCM"
+    }
+  },
+  "10": {
+    "class_type": "BasicScheduler",
+    "inputs": {
+      "model": ["3", 0],
+      "scheduler": "simple",
+      "steps": 12,
+      "denoise": 1.0
+    },
+    "_meta": {
+      "title": "Basic Scheduler"
+    }
+  },
+  "11": {
+    "class_type": "SamplerCustomAdvanced",
+    "inputs": {
+      "noise": ["8", 0],
+      "guider": ["6", 0],
+      "sampler": ["9", 0],
+      "sigmas": ["10", 0],
+      "latent_image": ["7", 0]
+    },
+    "_meta": {
+      "title": "Sampler Custom Advanced"
+    }
+  },
+  "13": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": ["11", 0],
+      "vae": ["12", 0]
+    },
+    "_meta": {
+      "title": "VAE Decode"
+    }
+  },
+  "14": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": ["13", 0],
+      "filename_prefix": "atelier_ming_edit"
+    },
+    "_meta": {
+      "title": "Save Image"
+    }
+  }
+}

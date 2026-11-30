@@ -1,0 +1,16 @@
+# Atelier Local Network Reverse Proxy
+# Serve http://atelier.local across your home network (iPad Safari friendly, zero CA install needed).
+# Run with: caddy run --config /home/meek/dev/atelier/infra/Caddyfile
+
+http://atelier.local, http://:80 {
+    handle /api/* {
+        reverse_proxy 127.0.0.1:8000 {
+            # Ensure SSE progress streaming flushes immediately
+            flush_interval -1
+        }
+    }
+
+    handle {
+        reverse_proxy 127.0.0.1:3000
+    }
+}
