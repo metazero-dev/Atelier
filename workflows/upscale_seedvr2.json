@@ -1,0 +1,130 @@
+{
+  "1": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "example.png"
+    },
+    "_meta": {
+      "title": "Load Source Artwork"
+    }
+  },
+  "2": {
+    "class_type": "JoinImageWithAlpha",
+    "inputs": {
+      "image": ["1", 0],
+      "alpha": ["1", 1]
+    },
+    "_meta": {
+      "title": "Preserve Source Alpha"
+    }
+  },
+  "3": {
+    "class_type": "ResizeImageMaskNode",
+    "inputs": {
+      "input": ["2", 0],
+      "resize_type": "scale by multiplier",
+      "resize_type.multiplier": 2.0,
+      "scale_method": "lanczos"
+    },
+    "_meta": {
+      "title": "2x Initial Resize"
+    }
+  },
+  "4": {
+    "class_type": "SeedVR2Preprocess",
+    "inputs": {
+      "resized_images": ["3", 0]
+    },
+    "_meta": {
+      "title": "SeedVR2 Preprocess"
+    }
+  },
+  "5": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "seedvr2_ema_vae_fp16.safetensors"
+    },
+    "_meta": {
+      "title": "Load SeedVR2 VAE"
+    }
+  },
+  "6": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "seedvr2_7b_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    },
+    "_meta": {
+      "title": "Load SeedVR2 Diffusion Model"
+    }
+  },
+  "7": {
+    "class_type": "VAEEncode",
+    "inputs": {
+      "pixels": ["4", 0],
+      "vae": ["5", 0]
+    },
+    "_meta": {
+      "title": "Encode Resized Artwork"
+    }
+  },
+  "8": {
+    "class_type": "SeedVR2Conditioning",
+    "inputs": {
+      "model": ["6", 0],
+      "vae_conditioning": ["7", 0]
+    },
+    "_meta": {
+      "title": "SeedVR2 Conditioning"
+    }
+  },
+  "11": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": ["6", 0],
+      "positive": ["8", 0],
+      "negative": ["8", 1],
+      "latent_image": ["7", 0],
+      "seed": 42,
+      "steps": 1,
+      "cfg": 1.0,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 1.0
+    },
+    "_meta": {
+      "title": "SeedVR2 1-Step Upscale"
+    }
+  },
+  "13": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": ["11", 0],
+      "vae": ["5", 0]
+    },
+    "_meta": {
+      "title": "Decode Upscaled Artwork"
+    }
+  },
+  "15": {
+    "class_type": "SeedVR2PostProcessing",
+    "inputs": {
+      "images": ["13", 0],
+      "original_resized_images": ["3", 0],
+      "color_correction_method": "none"
+    },
+    "_meta": {
+      "title": "SeedVR2 Post-Processing"
+    }
+  },
+  "14": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": ["15", 0],
+      "filename_prefix": "atelier_sr"
+    },
+    "_meta": {
+      "title": "Save Upscaled PNG"
+    }
+  }
+}

@@ -35,6 +35,10 @@ Download the quantized **Ming-Image-0.2-Design** weights from **[Comfy-Org/Ming-
 
 **Optional Orchestrator LLM** (for automatic prompt crafting & conversational refinement):
 - **Recommended:** `Qwen3.5-9B-Q4_K_M.gguf` (or `Qwen3.5-4B-Q5_K_M.gguf` for lower RAM) placed in `storage/models/` (Linux native) or served via `llama-server` / Ollama on port `8081`.
+
+**Optional Super-Resolution Upscaler** (auto-detected for 1-click 2× **High Res** upscaling of finished artworks; falls back to native 4 MP regeneration if not installed):
+- Download `seedvr2_7b_int8_convrot.safetensors` (or `seedvr2_3b_int8_convrot.safetensors`) into `models/diffusion_models/` and `seedvr2_ema_vae_fp16.safetensors` into `models/vae/` from **[Comfy-Org/SeedVR2](https://huggingface.co/Comfy-Org/SeedVR2)** (Apache 2.0, vanilla ComfyUI core — no custom nodes required).
+
 - **Upstream References:**
   - Base Model & Paper: [inclusionAI/Ming-Image-0.2-Design](https://huggingface.co/inclusionAI/Ming-Image-0.2-Design) · [inclusionAI/Ming-Image](https://github.com/inclusionAI/Ming-Image)
   - Orchestrator Model: [Qwen/Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B)

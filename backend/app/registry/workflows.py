@@ -80,6 +80,26 @@ def _inject_ming_edit(
     return wf
 
 
+def _inject_upscale_seedvr2(
+    template: dict[str, Any],
+    *,
+    source_image_name: str,
+    scale: float,
+    unet_name: str,
+    vae_name: str,
+    seed: int,
+    filename_prefix: str,
+) -> dict[str, Any]:
+    wf = copy.deepcopy(template)
+    wf["1"]["inputs"]["image"] = source_image_name
+    wf["3"]["inputs"]["resize_type.multiplier"] = float(scale)
+    wf["5"]["inputs"]["vae_name"] = vae_name
+    wf["6"]["inputs"]["unet_name"] = unet_name
+    wf["11"]["inputs"]["seed"] = seed
+    wf["14"]["inputs"]["filename_prefix"] = filename_prefix
+    return wf
+
+
 @dataclass(frozen=True)
 class WorkflowSpec:
     id: str
@@ -107,6 +127,13 @@ class WorkflowRegistry:
                 template_path=settings.workflows_dir / "ming_edit.json",
                 output_node_id="14",
                 builder=_inject_ming_edit,
+            ),
+            "upscale_seedvr2": WorkflowSpec(
+                id="upscale_seedvr2",
+                model_id="seedvr2-int8",
+                template_path=settings.workflows_dir / "upscale_seedvr2.json",
+                output_node_id="14",
+                builder=_inject_upscale_seedvr2,
             ),
         }
 

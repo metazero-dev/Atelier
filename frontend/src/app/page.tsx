@@ -17,12 +17,15 @@ import {
   X,
 } from "lucide-react";
 import {
+  fetchHealth,
   fetchSession,
   refineSession,
   regenerateArtwork,
   startGeneration,
   subscribeToJob,
   uploadReferenceImage,
+  upscaleArtwork,
+  upscaleUploadedImage,
 } from "@/lib/api";
 import type {
   AspectRatio,
@@ -115,6 +118,19 @@ function StudioWorkspace() {
   const [enhancePrompt, setEnhancePrompt] = useState(true);
   const [showOptions, setShowOptions] = useState(false);
   const [showCraftedPrompt, setShowCraftedPrompt] = useState(false);
+  const [srAvailable, setSrAvailable] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetchHealth()
+      .then((h) => {
+        if (active) setSrAvailable(Boolean(h.sr_available));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [history, setHistory] = useState<GenerationRecord[]>([]);
@@ -295,6 +311,50 @@ function StudioWorkspace() {
     }
   }
 
+  async function handleHighRes() {
+    if (!activeGen || isBusy) return;
+    if (!srAvailable) {
+      await handleRegenerate("high");
+      return;
+    }
+    setErrorBanner(null);
+    setSubmitting(true);
+    try {
+      const record = await upscaleArtwork(activeGen.id, 2.0);
+      attachToJob(record);
+    } catch {
+      // Graceful fallback to native 4 MP regeneration if SR is unavailable
+      try {
+        const fallback = await regenerateArtwork(activeGen.id, "high");
+        attachToJob(fallback);
+      } catch (err) {
+        setErrorBanner(
+          err instanceof Error ? err.message : "Could not upscale artwork."
+        );
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleUpscaleUpload() {
+    if (uploads.length !== 1 || isBusy || !srAvailable) return;
+    setErrorBanner(null);
+    setSubmitting(true);
+    try {
+      const record = await upscaleUploadedImage(uploads[0].filename, 2.0);
+      setUploads([]);
+      setPrompt("");
+      attachToJob(record);
+    } catch (err) {
+      setErrorBanner(
+        err instanceof Error ? err.message : "Could not upscale uploaded image."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   const handleStartFresh = useCallback(() => {
     unsubRef.current?.();
     setSessionId(null);
@@ -395,6 +455,18 @@ function StudioWorkspace() {
                   Reference {uploads.length === 1 ? "image" : "images"} attached
                   (img2img)
                 </span>
+                {srAvailable && uploads.length === 1 && (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={handleUpscaleUpload}
+                    title="Upscale this exact uploaded image 2x with SeedVR2"
+                    className="ml-auto inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-terracotta/30 bg-terracotta/5 px-3.5 text-xs font-medium text-terracotta transition hover:bg-terracotta/10 disabled:opacity-50"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>Upscale 2×</span>
+                  </button>
+                )}
               </div>
             )}
 
@@ -689,11 +761,16 @@ function StudioWorkspace() {
                       <button
                         type="button"
                         disabled={isBusy}
-                        onClick={() => handleRegenerate("high")}
+                        onClick={() => handleHighRes()}
+                        title={
+                          srAvailable
+                            ? "Upscale this exact artwork 2x (SeedVR2)"
+                            : "Re-generate at High Res (4 MP)"
+                        }
                         className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-terracotta/30 bg-terracotta/5 px-4 text-sm font-medium text-terracotta transition hover:bg-terracotta/10 disabled:opacity-50 sm:w-auto"
                       >
                         <Sparkles className="h-4 w-4" />
-                        <span>High Res</span>
+                        <span>{srAvailable ? "High Res (2×)" : "High Res"}</span>
                       </button>
                     )}
                   </div>

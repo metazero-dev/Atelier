@@ -104,6 +104,15 @@ class RegenerateRequest(BaseModel):
     resolution_tier: Optional[ResolutionTier] = None
 
 
+class UpscaleRequest(BaseModel):
+    scale: float = Field(default=2.0, ge=1.25, le=4.0)
+
+
+class UploadUpscaleRequest(BaseModel):
+    filename: str = Field(min_length=1, max_length=255)
+    scale: float = Field(default=2.0, ge=1.25, le=4.0)
+
+
 class GenerationRecord(BaseModel):
     id: str
     session_id: str
@@ -159,3 +168,5 @@ class HealthResponse(BaseModel):
     vram_total_gb: Optional[float] = None
     ram_free_gb: Optional[float] = None
     ram_total_gb: Optional[float] = None
+    sr_available: bool = False
+    sr_model: Optional[str] = None

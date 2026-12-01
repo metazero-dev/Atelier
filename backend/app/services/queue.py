@@ -23,6 +23,7 @@ from app.storage.database import db
 from app.storage.files import (
     compute_matched_dimensions,
     ensure_transparent_background,
+    reapply_upscaled_alpha,
     resolve_reference_path,
     save_image_and_thumbnail,
 )
@@ -42,6 +43,8 @@ class QueuedJob:
     enhance_prompt: bool
     reuse_enhanced_prompt: Optional[str] = None
     reference_images: list[str] = field(default_factory=list)
+    upscale_source_filename: Optional[str] = None
+    upscale_scale: float = 2.0
 
 
 class GenerationQueue:
@@ -127,6 +130,10 @@ class GenerationQueue:
                 self._queue.task_done()
 
     async def _execute(self, job: QueuedJob) -> None:
+        if job.intent_type == "upscale":
+            await self._execute_upscale(job)
+            return
+
         t_start = time.perf_counter()
 
         # 1. Orchestration / Prompt Enhancement
@@ -299,6 +306,99 @@ class GenerationQueue:
             status=JobStatus.COMPLETED.value,
             progress=1.0,
             stage_label="Ready",
+            image_filename=image_filename,
+            thumbnail_filename=thumb_filename,
+            duration_ms=duration_ms,
+        )
+
+    async def _execute_upscale(self, job: QueuedJob) -> None:
+        t_start = time.perf_counter()
+        if not job.upscale_source_filename:
+            raise ValueError("Missing source image for upscale job")
+
+        sr_models = await comfyui_client.detect_sr_models()
+        if not sr_models:
+            await self._update(
+                job.gen_id,
+                status=JobStatus.FAILED.value,
+                stage_label="Super-resolution model not installed",
+                error_message="SeedVR2 models were not found in ComfyUI.",
+            )
+            return
+        unet_name, vae_name = sr_models
+
+        await self._update(
+            job.gen_id,
+            status=JobStatus.GENERATING.value,
+            progress=0.10,
+            stage_label="Preparing High Res upscale...",
+        )
+
+        # Unload Ming-Image / orchestrator weights before loading SeedVR2 on 16 GB GPUs
+        await comfyui_client.free_memory(unload_models=True, free_memory=True)
+
+        source_path = resolve_reference_path(job.upscale_source_filename)
+        source_bytes = source_path.read_bytes()
+        uploaded_name = await comfyui_client.upload_image(source_path.name, source_bytes)
+
+        seed = secrets.randbelow(2**31 - 1) + 1
+        workflow, output_node_id = workflow_registry.build_workflow(
+            "upscale_seedvr2",
+            source_image_name=uploaded_name,
+            scale=job.upscale_scale,
+            unet_name=unet_name,
+            vae_name=vae_name,
+            seed=seed,
+            filename_prefix=f"atelier_sr_{job.gen_id[:8]}",
+        )
+
+        async def on_progress(progress: float, label: str) -> None:
+            friendly = "Enhancing fine details (2x High Res)..." if "Painting" in label else label
+            await self._update(
+                job.gen_id,
+                progress=round(progress, 3),
+                stage_label=friendly,
+            )
+
+        try:
+            upscaled_bytes = await comfyui_client.run_workflow(
+                workflow,
+                output_node_id,
+                on_progress=on_progress,
+            )
+        except (ComfyUIOOMError, ComfyUIError) as exc:
+            await self._update(
+                job.gen_id,
+                status=JobStatus.FAILED.value,
+                stage_label="Could not complete High Res upscale",
+                error_message=str(exc),
+            )
+            return
+
+        await self._update(
+            job.gen_id,
+            status=JobStatus.SAVING.value,
+            progress=0.96,
+            stage_label="Saving High Res artwork...",
+        )
+
+        final_bytes, out_w, out_h = await asyncio.to_thread(
+            reapply_upscaled_alpha, source_bytes, upscaled_bytes
+        )
+        image_filename, thumb_filename = await asyncio.to_thread(
+            save_image_and_thumbnail, job.gen_id, final_bytes
+        )
+
+        duration_ms = int((time.perf_counter() - t_start) * 1000)
+        await db.touch_session(job.session_id)
+        await self._update(
+            job.gen_id,
+            status=JobStatus.COMPLETED.value,
+            progress=1.0,
+            stage_label="Ready",
+            width=out_w,
+            height=out_h,
+            seed=seed,
             image_filename=image_filename,
             thumbnail_filename=thumb_filename,
             duration_ms=duration_ms,

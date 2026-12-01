@@ -91,6 +91,26 @@ export async function regenerateArtwork(
   });
 }
 
+export async function upscaleArtwork(
+  genId: string,
+  scale = 2.0
+): Promise<GenerationRecord> {
+  return jsonFetch<GenerationRecord>(`/api/generations/${genId}/upscale`, {
+    method: "POST",
+    body: JSON.stringify({ scale }),
+  });
+}
+
+export async function upscaleUploadedImage(
+  filename: string,
+  scale = 2.0
+): Promise<GenerationRecord> {
+  return jsonFetch<GenerationRecord>("/api/uploads/upscale", {
+    method: "POST",
+    body: JSON.stringify({ filename, scale }),
+  });
+}
+
 export async function fetchSession(sessionId: string): Promise<SessionDetail> {
   return jsonFetch<SessionDetail>(`/api/sessions/${sessionId}`, { cache: "no-store" });
 }

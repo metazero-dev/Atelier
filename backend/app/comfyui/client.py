@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 import uuid
 from typing import Any, Awaitable, Callable, Optional
 from urllib.parse import urlparse
@@ -28,6 +29,70 @@ class ComfyUIClient:
 
     def __init__(self, base_url: Optional[str] = None) -> None:
         self.base_url = (base_url or settings.comfyui_url).rstrip("/")
+        self._sr_cache: Optional[tuple[float, Optional[tuple[str, str]]]] = None
+
+    async def detect_sr_models(self, *, force_refresh: bool = False) -> Optional[tuple[str, str]]:
+        """Auto-detect whether native SeedVR2 SR models & nodes are installed in ComfyUI.
+        Returns (unet_name, vae_name) when ready, or None if unavailable.
+        """
+        if not settings.sr_enabled:
+            return None
+        now = time.monotonic()
+        if not force_refresh and self._sr_cache and (now - self._sr_cache[0]) < 30.0:
+            return self._sr_cache[1]
+
+        result: Optional[tuple[str, str]] = None
+        try:
+            async with httpx.AsyncClient(timeout=4.0) as client:
+                pre_resp, unet_resp, vae_resp = await asyncio.gather(
+                    client.get(f"{self.base_url}/object_info/SeedVR2Preprocess"),
+                    client.get(f"{self.base_url}/object_info/UNETLoader"),
+                    client.get(f"{self.base_url}/object_info/VAELoader"),
+                )
+                if (
+                    pre_resp.status_code == 200
+                    and "SeedVR2Preprocess" in pre_resp.json()
+                    and unet_resp.status_code == 200
+                    and vae_resp.status_code == 200
+                ):
+                    unet_opts = (
+                        unet_resp.json()
+                        .get("UNETLoader", {})
+                        .get("input", {})
+                        .get("required", {})
+                        .get("unet_name", [[]])[0]
+                    )
+                    vae_opts = (
+                        vae_resp.json()
+                        .get("VAELoader", {})
+                        .get("input", {})
+                        .get("required", {})
+                        .get("vae_name", [[]])[0]
+                    )
+                    if isinstance(unet_opts, list) and isinstance(vae_opts, list):
+                        vae_name = settings.sr_vae_name if settings.sr_vae_name in vae_opts else None
+                        if vae_name is None:
+                            vae_name = next((v for v in vae_opts if "seedvr2" in v.lower()), None)
+                        unet_name = None
+                        if settings.sr_unet_name and settings.sr_unet_name in unet_opts:
+                            unet_name = settings.sr_unet_name
+                        else:
+                            for preferred in (
+                                "seedvr2_7b_int8_convrot.safetensors",
+                                "seedvr2_3b_int8_convrot.safetensors",
+                            ):
+                                if preferred in unet_opts:
+                                    unet_name = preferred
+                                    break
+                            if unet_name is None:
+                                unet_name = next((u for u in unet_opts if "seedvr2" in u.lower()), None)
+                        if unet_name and vae_name:
+                            result = (unet_name, vae_name)
+        except Exception:
+            result = None
+
+        self._sr_cache = (now, result)
+        return result
 
     def _ws_url(self, client_id: str) -> str:
         parsed = urlparse(self.base_url)

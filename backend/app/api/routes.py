@@ -5,6 +5,7 @@ import json
 import uuid
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
+from PIL import Image
 
 from app.comfyui.client import comfyui_client
 from app.config import settings
@@ -21,12 +22,14 @@ from app.models.schemas import (
     ResolutionTier,
     SessionDetail,
     UploadResponse,
+    UploadUpscaleRequest,
+    UpscaleRequest,
 )
 from app.orchestration.service import orchestrator_service
 from app.registry.models import model_registry
 from app.services.queue import QueuedJob, generation_queue
 from app.storage.database import db, utc_now_iso
-from app.storage.files import delete_image_files, save_uploaded_image
+from app.storage.files import delete_image_files, resolve_reference_path, save_uploaded_image
 
 router = APIRouter(prefix="/api")
 
@@ -36,6 +39,7 @@ async def get_health() -> HealthResponse:
     stats = await comfyui_client.system_stats()
     comfy_ok = stats is not None
     orch_ok = await orchestrator_service.check_health()
+    sr_models = await comfyui_client.detect_sr_models() if comfy_ok else None
 
     gpu_name = None
     vram_free_gb = None
@@ -71,6 +75,8 @@ async def get_health() -> HealthResponse:
         vram_total_gb=vram_total_gb,
         ram_free_gb=ram_free_gb,
         ram_total_gb=ram_total_gb,
+        sr_available=sr_models is not None,
+        sr_model=sr_models[0] if sr_models else None,
     )
 
 
@@ -108,6 +114,86 @@ async def upload_reference_image(file: UploadFile = File(...)) -> UploadResponse
         width=width,
         height=height,
     )
+
+
+@router.post("/uploads/upscale", response_model=GenerationRecord)
+async def upscale_uploaded_image(req: UploadUpscaleRequest) -> GenerationRecord:
+    try:
+        src_path = resolve_reference_path(req.filename)
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(status_code=404, detail="Uploaded image not found") from exc
+
+    sr_models = await comfyui_client.detect_sr_models()
+    if not sr_models:
+        raise HTTPException(
+            status_code=503,
+            detail="Super-resolution model (SeedVR2) is not installed in ComfyUI.",
+        )
+
+    unet_name, _vae_name = sr_models
+    with Image.open(src_path) as im:
+        src_w, src_h = im.size
+        has_alpha = "A" in im.getbands() and im.getchannel("A").getextrema()[0] < 250
+
+    ratio = src_w / max(src_h, 1)
+    if abs(ratio - 1.0) < 0.15:
+        aspect = AspectRatio.SQUARE
+    elif ratio >= 1.55:
+        aspect = AspectRatio.WIDESCREEN_16_9
+    elif ratio > 1.0:
+        aspect = AspectRatio.LANDSCAPE_4_3
+    else:
+        aspect = AspectRatio.PORTRAIT_2_3
+
+    session_id = str(uuid.uuid4())
+    scale_label = f"{req.scale:g}x"
+    title = f"Upscale photo ({scale_label})"
+    await db.create_session(session_id, title)
+
+    gen_id = str(uuid.uuid4())
+    est_w = int(round(src_w * req.scale))
+    est_h = int(round(src_h * req.scale))
+
+    record = await db.create_generation(
+        {
+            "id": gen_id,
+            "session_id": session_id,
+            "parent_generation_id": None,
+            "intent_type": "upscale",
+            "user_request": title,
+            "user_summary": f"Upscaled uploaded image {scale_label} ({src_w}×{src_h} → {est_w}×{est_h})",
+            "enhanced_prompt": None,
+            "model_id": unet_name,
+            "workflow_id": "upscale_seedvr2",
+            "aspect_ratio": aspect.value,
+            "resolution_tier": ResolutionTier.HIGH.value,
+            "width": est_w,
+            "height": est_h,
+            "steps": 1,
+            "transparent_background": int(has_alpha),
+            "reference_images": json.dumps([req.filename]),
+            "status": JobStatus.QUEUED.value,
+            "progress": 0.04,
+            "stage_label": f"Queued {scale_label} High Res upscale...",
+            "created_at": utc_now_iso(),
+        }
+    )
+
+    await generation_queue.enqueue(
+        QueuedJob(
+            gen_id=gen_id,
+            session_id=session_id,
+            intent_type="upscale",
+            user_request=title,
+            explicit_aspect_ratio=aspect,
+            resolution_tier=ResolutionTier.HIGH,
+            explicit_transparent=has_alpha,
+            enhance_prompt=False,
+            upscale_source_filename=req.filename,
+            upscale_scale=req.scale,
+        )
+    )
+    return record
 
 
 @router.post("/generate", response_model=GenerationRecord)
@@ -289,6 +375,70 @@ async def regenerate(gen_id: str, req: RegenerateRequest | None = None) -> Gener
             enhance_prompt=False,
             reuse_enhanced_prompt=source.enhanced_prompt or source.user_request,
             reference_images=source_refs,
+        )
+    )
+    return record
+
+
+@router.post("/generations/{gen_id}/upscale", response_model=GenerationRecord)
+async def upscale_generation(gen_id: str, req: UpscaleRequest | None = None) -> GenerationRecord:
+    source = await db.get_generation(gen_id)
+    if not source or not source.image_url:
+        raise HTTPException(status_code=404, detail="Completed generation not found")
+
+    sr_models = await comfyui_client.detect_sr_models()
+    if not sr_models:
+        raise HTTPException(
+            status_code=503,
+            detail="Super-resolution model (SeedVR2) is not installed in ComfyUI.",
+        )
+
+    unet_name, _vae_name = sr_models
+    scale = req.scale if req else settings.sr_scale
+    source_fn = source.image_url.rsplit("/", 1)[-1]
+    new_id = str(uuid.uuid4())
+    est_w = int(round(source.width * scale))
+    est_h = int(round(source.height * scale))
+    summary_base = source.user_summary or source.user_request
+    scale_label = f"{scale:g}x"
+
+    record = await db.create_generation(
+        {
+            "id": new_id,
+            "session_id": source.session_id,
+            "parent_generation_id": source.id,
+            "intent_type": "upscale",
+            "user_request": source.user_request,
+            "user_summary": f"High Res ({scale_label}) — {summary_base}"[:240],
+            "enhanced_prompt": source.enhanced_prompt,
+            "model_id": unet_name,
+            "workflow_id": "upscale_seedvr2",
+            "aspect_ratio": source.aspect_ratio.value,
+            "resolution_tier": ResolutionTier.HIGH.value,
+            "width": est_w,
+            "height": est_h,
+            "steps": 1,
+            "transparent_background": int(source.transparent_background),
+            "reference_images": json.dumps([source_fn]),
+            "status": JobStatus.QUEUED.value,
+            "progress": 0.04,
+            "stage_label": f"Queued {scale_label} High Res upscale...",
+            "created_at": utc_now_iso(),
+        }
+    )
+
+    await generation_queue.enqueue(
+        QueuedJob(
+            gen_id=new_id,
+            session_id=source.session_id,
+            intent_type="upscale",
+            user_request=source.user_request,
+            explicit_aspect_ratio=source.aspect_ratio,
+            resolution_tier=ResolutionTier.HIGH,
+            explicit_transparent=source.transparent_background,
+            enhance_prompt=False,
+            upscale_source_filename=source_fn,
+            upscale_scale=scale,
         )
     )
     return record

@@ -62,6 +62,8 @@ export interface HealthResponse {
   vram_total_gb?: number | null;
   ram_free_gb?: number | null;
   ram_total_gb?: number | null;
+  sr_available?: boolean;
+  sr_model?: string | null;
 }
 
 export interface UploadedReference {
